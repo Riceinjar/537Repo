@@ -45,6 +45,7 @@ class SerialArmDyn(SerialArm):
         if joint_damping is None:
             self.B = np.zeros((self.n, self.n))
         else:
+            assert len(joint_damping) == self.n, "joint_damping should have n entries"
             self.B = np.diag(joint_damping)
 
     def rne(
@@ -243,6 +244,7 @@ class SerialArmDyn(SerialArm):
 
         for i in range(self.n):
             tau[i] = zaxes[i] @ Wrenches[3:, i] # need portion of moment in direction of the joint q
+        tau = tau + self.B @ qd # motor torque would oppose friction, so it is added
         return tau, Wrenches
         raise NotImplementedError("Complete SerialArmDyn.rne for HW08")
 

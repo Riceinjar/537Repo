@@ -39,6 +39,7 @@ link_inertias = [np.diag([0, 0, 0.1]), np.diag([0, 0, 0.1]), np.diag([0, 0, 0.1]
 
 # the viscous friction coefficients for B*q_dot are:
 B = np.diag([0.8, 0.3, 0.2])  # but you will need to either include
+B_flat = [0.8, 0.3, 0.2]
 # these in your dynamic arm constructor,
 # or just use them as a global variable
 # in your EOM function for numerical
@@ -47,7 +48,7 @@ B = np.diag([0.8, 0.3, 0.2])  # but you will need to either include
 
 # Numerical RNE receives physical gravity expressed in frame 0.
 arm = dyn.SerialArmDyn(
-    dh, jt=joint_type, mass=link_masses, r_com=r_coms, link_inertia=link_inertias
+    dh, jt=joint_type, mass=link_masses, r_com=r_coms, link_inertia=link_inertias, joint_damping=B_flat
 )
 
 gravity = np.array([0, -9.81, 0])
@@ -73,16 +74,22 @@ q = data[
 # you can use np.gradient with q and the time vector "t" but you will need
 # to specify the axis (0 or 1) that you are taking the gradient along,
 # e.g. np.gradient(q, t, axis=)
-qd = None
-qdd = None
+# print("shape of q= ", q)
+qd = np.gradient(q, t, axis = 0)
+qdd = np.gradient(qd, t, axis = 0)
 
 
 if qd is None or qdd is None:
     raise NotImplementedError("Complete the HW09 trajectory derivatives")
 
 # TODO - calc torques for every time step given q, qd, qdd
-torque = None
-
+torque = []
+for i in range(len(q)):
+    torque_i, _ = arm.rne(q[i], qd[i], qdd[i], g = gravity)
+    # print("torque_i = ", torque_i)
+    torque.append(torque_i)
+torque = np.array(torque)
+# print("torque = ", torque)
 
 if torque is None:
     raise NotImplementedError("Complete the HW09 inverse-dynamics torque calculation")
@@ -108,17 +115,33 @@ pl.show()
 
 # these are simplified equations of motion (since we assume that motor torque = 0)
 def robot_grav(t, x):
-    x_dot = None
-
     # TODO - define your EOM function here (that returns x_dot)
+    # first n entries in x are qd, second n are q
+    qd = x[: arm.n]
+    q = x[arm.n :]
 
+    G = arm.get_G(q, g = gravity)
+    Cqd = arm.get_C(q, qd)
+    M = arm.get_M(q)
 
+    tau = np.zeros_like(q) # we assume motor torque = 0
+    qdd = (np.linalg.inv(M) @  (tau - Cqd - G))
+
+    x_dot = np.zeros_like(x)
+    x_dot[:arm.n] = qdd
+    x_dot[arm.n:] = qd
+    
+    return x_dot
     raise NotImplementedError("Complete the HW09 gravity equations of motion")
 
 
 # TODO - perform numerical integration here using "solve_ivp".
 # When finished, you can use the plotting code below to help you.
-sol = None
+x0 = np.zeros(2*arm.n) 
+# y0 = np.array([0,0,0,-np.pi/2,0,np.pi/4])
+y0 = x0
+# print("x0[0] = ", x0[0])
+sol = solve_ivp(robot_grav, (t[0], t[-1]), y0, t_eval = t)
 
 
 if sol is None:
@@ -159,12 +182,29 @@ viz.close_viz()
 
 # Define the dynamics function (x_dot = f(x,u)) for integration
 def eom(t, x, u, qdd_des, qd_des, q_des):
-    x_dot = None
-
+    
     # TODO - calculate torque from a controller function (as in demo for one DoF)
     #      - then calculate qdd from that applied torque and other torques (C and G)
+    qdd_des = qdd_des(t).flatten()
+    qd_des = qd_des(t).flatten()
+    q_des = q_des(t).flatten()
 
+    qd = x[: arm.n]
+    q = x[arm.n :]
 
+    G = arm.get_G(q, g = gravity)
+    Cqd = arm.get_C(q, qd)
+    M = arm.get_M(q)
+
+    
+    tau = u(q, qd, q_des, qd_des, qdd_des) # we are passing in u as the controller function here, so tau is when we call it.
+    qdd = (np.linalg.inv(M) @  (tau - Cqd - G))
+
+    x_dot = np.zeros_like(x)
+    x_dot[:arm.n] = qdd
+    x_dot[arm.n:] = qd
+    
+    return x_dot
     raise NotImplementedError("Complete the HW09 controlled equations of motion")
 
 
@@ -191,21 +231,64 @@ qdd_des = sp.lambdify(t, qdd_des_sp, modules="numpy")
 # TODO define three different control functions here and numerically integrate for each one.
 # If "sol" is output from simulation, plotting can look something like this:
 
-num_sec = None
-sol = None
-title = "PD + G control"
+def PDG(q, qd, q_des, qd_des, qdd_des): # PD + gravity compensation
+    Kp = 200*np.array([[2, 0, 0],
+                   [0, 1, 0],
+                   [0, 0, 1]])
+    Kd =  200*np.array([[1, 0, 0],
+                   [0, 1, 0],
+                   [0, 0, 1]])
+    tau = Kp@(q_des - q) + Kd@(qd_des - qd) + arm.get_G(q_des, g=gravity)
+    return tau
+
+def FFPD(q, qd, q_des, qd_des, qdd_des): # feed forward with PD
+    Kp = 30*np.array([[1, 0, 0],
+                   [0, 1, 0],
+                   [0, 0, 1]])
+    Kd =  20*np.array([[1, 0, 0],
+                   [0, 1, 0],
+                   [0, 0, 1]])
+    tau = Kp@(q_des - q) + Kd@(qd_des - qd) \
+            + arm.get_M(q_des)@qdd_des + arm.get_C(q_des, qd_des) + arm.get_G(q_des, g = gravity) + arm.B @ qd_des
+    return tau
+
+
+def CTC(q, qd, q_des, qd_des, qdd_des): # computed torque control with PD
+    Kp = 300* np.array([[1, 0, 0],
+                   [0, 1, 0],
+                   [0, 0, 1]])
+    Kd =  500* np.array([[1, 0, 0],
+                   [0, 1, 0],
+                   [0, 0, 1]])
+    tau = arm.get_M(q_des)@(qdd_des + Kp@(q_des - q) + Kd@(qd_des - qd))   \
+            + arm.get_C(q_des, qd_des) + arm.get_G(q_des, g = gravity) + arm.B @ qd_des
+    return tau
+
+# u is our controller function here
+# u = PDG 
+# title = "PD + G control"
+# u = FFPD 
+# title = "PD + FeedForward"
+u = CTC 
+title = "PD + FeedbackLinearization/ComputedTorque"
+args = (u, qdd_des, qd_des, q_des)
+num_sec = 10
+time = np.linspace(0, num_sec, num=100 * num_sec)
+y0 = np.zeros(2*arm.n) 
+sol = solve_ivp(eom, (0, num_sec), y0, method = "Radau", args = args, t_eval = time)
+
 
 
 
 if num_sec is None or sol is None:
     raise NotImplementedError("Complete the HW09 controlled simulation")
-time = np.linspace(0, num_sec, num=100 * num_sec)
+
 
 pl.figure()
 for i in range(arm.n):
     pl.subplot(arm.n, 1, i + 1)
     pl.plot(sol.t, sol.y[arm.n + i, :].T, label="actual")
-    pl.plot(sol.t, q_des(time)[i, :].T, "--", label="commanded")
+    pl.plot(time, q_des(time)[i, :].T, "--", label="commanded")
     pl.legend()
     pl.ylabel("joint " + str(i + 1))
 pl.xlabel("time (s)")
@@ -269,5 +352,73 @@ r_coms = [
 
 # TODO - define a new arm model with the above parameters, and use it in your control functions below.
 
+arm2 = dyn.SerialArmDyn(
+    dh, jt=joint_type, mass=link_masses, r_com=r_coms, link_inertia=link_inertias, joint_damping=B_flat
+)
 
+
+#redefine eom2 to use arm2, but to call the same controllers.
+def eom2(t, x, u, qdd_des, qd_des, q_des):
+    
+    # TODO - calculate torque from a controller function (as in demo for one DoF)
+    #      - then calculate qdd from that applied torque and other torques (C and G)
+    qdd_des = qdd_des(t).flatten()
+    qd_des = qd_des(t).flatten()
+    q_des = q_des(t).flatten()
+
+    qd = x[: arm2.n]
+    q = x[arm2.n :]
+
+    G = arm2.get_G(q, g = gravity)
+    Cqd = arm2.get_C(q, qd)
+    M = arm2.get_M(q)
+
+    
+    tau = u(q, qd, q_des, qd_des, qdd_des) # we are passing in u as the controller function here, so tau is when we call it.
+    qdd = (np.linalg.inv(M) @  (tau - Cqd - G))
+
+    x_dot = np.zeros_like(x)
+    x_dot[:arm2.n] = qdd
+    x_dot[arm2.n:] = qd
+    
+    return x_dot
+    raise NotImplementedError("Complete the HW09 controlled equations of motion")
+
+
+
+# u is our controller function here
+# u = PDG 
+# title = "PD + G control"
+# u = FFPD 
+# title = "PD + FeedForward"
+u = CTC 
+title = "PD + FeedbackLinearization/ComputedTorque"
+args = (u, qdd_des, qd_des, q_des)
+num_sec = 10
+time = np.linspace(0, num_sec, num=100 * num_sec)
+y0 = np.zeros(2*arm2.n) 
+sol = solve_ivp(eom2, (0, num_sec), y0, method = "Radau", args = args, t_eval = time)
+
+
+
+
+if num_sec is None or sol is None:
+    raise NotImplementedError("Complete the HW09 controlled simulation")
+
+
+pl.figure()
+for i in range(arm.n):
+    pl.subplot(arm.n, 1, i + 1)
+    pl.plot(sol.t, sol.y[arm.n + i, :].T, label="actual")
+    pl.plot(time, q_des(time)[i, :].T, "--", label="commanded")
+    pl.legend()
+    pl.ylabel("joint " + str(i + 1))
+pl.xlabel("time (s)")
+pl.suptitle(title)
+pl.tight_layout()
+pl.subplots_adjust(top=0.88)
+pl.show()
+# print(np.max(np.abs(sol.y[arm.n:, :] - sol2.y[arm2.n:, :])))
+# print(arm.mass, arm2.mass)
+# print(arm.r_com, arm2.r_com)
 # %%
