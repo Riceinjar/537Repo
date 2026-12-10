@@ -1,8 +1,13 @@
 # %%
 from byu_robomanip.symbolic import dynamics as dyn
-from homework.hw08 import params_hw08 as P
+from pathlib import Path
+import sys
+hw_folder = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(hw_folder))
+from hw08 import params_hw08 as P
 import sympy as sp
 import numpy as np
+
 
 np.set_printoptions(precision=4, suppress=True)
 
@@ -62,3 +67,4 @@ print(C_EL)
 G_EL = arm.G(P.q)
 print("Gravity vector from E-L is:")
 print(G_EL)
+#%%

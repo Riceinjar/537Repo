@@ -242,22 +242,22 @@ def PDG(q, qd, q_des, qd_des, qdd_des): # PD + gravity compensation
     return tau
 
 def FFPD(q, qd, q_des, qd_des, qdd_des): # feed forward with PD
-    Kp = 30*np.array([[1, 0, 0],
-                   [0, 1, 0],
-                   [0, 0, 1]])
-    Kd =  20*np.array([[1, 0, 0],
-                   [0, 1, 0],
-                   [0, 0, 1]])
+    Kp = np.array([[100, 0, 0],
+                   [0, 60, 0],
+                   [0, 0, 20]])
+    Kd =  np.array([[10, 0, 0],
+                   [0, 6, 0],
+                   [0, 0, 2]])
     tau = Kp@(q_des - q) + Kd@(qd_des - qd) \
             + arm.get_M(q_des)@qdd_des + arm.get_C(q_des, qd_des) + arm.get_G(q_des, g = gravity) + arm.B @ qd_des
     return tau
 
 
 def CTC(q, qd, q_des, qd_des, qdd_des): # computed torque control with PD
-    Kp = 300* np.array([[1, 0, 0],
+    Kp = 2000* np.array([[1, 0, 0],
                    [0, 1, 0],
                    [0, 0, 1]])
-    Kd =  500* np.array([[1, 0, 0],
+    Kd =  100* np.array([[1, 0, 0],
                    [0, 1, 0],
                    [0, 0, 1]])
     tau = arm.get_M(q_des)@(qdd_des + Kp@(q_des - q) + Kd@(qd_des - qd))   \
