@@ -88,6 +88,7 @@ class SerialArmDyn(kin.SerialArm):
         # instead receives a downward physical acceleration vector.
         jacob_com = []
         T_jts = []
+        Rs = []
         M_EL = sp.zeros(self.n, self.n)
         C_EL = sp.zeros(self.n, self.n)
         P = sp.Matrix([0])
@@ -100,11 +101,43 @@ class SerialArmDyn(kin.SerialArm):
 
         # TODO - use one loop to store each link transform, COM position, and
         #         COM Jacobian in T_jts and jacob_com.
+        for i in range(self.n):
+            T = self.fk(q, i+1, tip=self.tip, base=self.base)
+            R = T[0:3, 0:3]
+            Rs.append(R)
+            T_jts.append(T)
+            r_base = R @ self.coms[i]
+            J_shifted = self.jacob_shift(q, R, r_base, index=i+1)
+            jacob_com.append(J_shifted)
+            self.Is[i] = R @ self.Is[i] @ R.T
+
         # TODO - use one loop to add each link's translational and rotational
         #         kinetic-energy terms to M_EL.
+        for i in range(self.n):
+            R = Rs[i]
+            M_transl = (self.masses[i]* jacob_com[i][0:3, :].T@ jacob_com[i][0:3, :])
+            M_rot = (jacob_com[i][3:, :].T @ self.Is[i] @ jacob_com[i][3:, :])
+            M_EL = M_EL + M_transl + M_rot
+
         # TODO - use three nested loops to fill C_EL from derivatives of M_EL.
+        for k in range(self.n):
+            for j in range(self.n):
+                c_buf = 0
+                for i in range(self.n):
+                    c_buf += (0.5* (M_EL[k, j].diff(q[i]) + M_EL[k, i].diff(q[j]) - M_EL[i, j].diff(q[k])) * qd[i])
+                C_EL[k, j] = c_buf.evalf()
+
         # TODO - use one loop to add each link's contribution to P.
+        for i in range(self.n):
+            T_i_in_base = T_jts[i]
+            r_com_rel_base = (T_i_in_base[0:3, 0:3] @ self.coms[i] + T_i_in_base[0:3, 3])
+            P = P + self.masses[i] * self.grav.T @ r_com_rel_base
+
         # TODO - use one loop to differentiate P and fill G_EL.
+        for i in range(self.n):
+            G_EL[i, 0] = P.diff(q[i]).evalf()
+
+
         # TODO - lambdify M_EL, C_EL, and G_EL with the correct symbolic inputs.
 
         # HW10 student task
@@ -117,7 +150,7 @@ class SerialArmDyn(kin.SerialArm):
         self.G = sp.lambdify([q], G_EL, "numpy")
 
 
-        raise NotImplementedError("Complete SerialArmDyn.generate_EL for HW10")
+        # raise NotImplementedError("Complete SerialArmDyn.generate_EL for HW10")
 
 
 if __name__ == "__main__":
